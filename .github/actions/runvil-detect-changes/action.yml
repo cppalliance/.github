@@ -1,0 +1,68 @@
+name: Runvil - Detect Changed Files
+description: List changed files on pull_request (via GitHub API) or push (via shallow git fetch) without fetch-depth 0.
+
+inputs:
+  token:
+    description: GitHub token with pull-requests read access (usually github.token).
+    required: true
+  event-name:
+    description: GitHub event name (pull_request, push, workflow_dispatch, etc.).
+    required: true
+  repository:
+    description: Repository in owner/name format.
+    required: true
+  pr-number:
+    description: Pull request number (required when event-name is pull_request).
+    required: false
+    default: ''
+  before-sha:
+    description: Previous commit SHA for push events.
+    required: false
+    default: ''
+  sha:
+    description: Target commit SHA for push events.
+    required: false
+    default: ''
+
+outputs:
+  files:
+    description: Newline-separated list of changed file paths (empty when fall-back-all is true).
+    value: ${{ steps.list.outputs.files }}
+  fall-back-all:
+    description: "'true' when the exact diff could not be computed and callers should run all jobs."
+    value: ${{ steps.list.outputs.fall-back-all }}
+
+runs:
+  using: composite
+  steps:
+    - id: list
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        EVENT_NAME: ${{ inputs.event-name }}
+        REPO: ${{ inputs.repository }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        BEFORE_SHA: ${{ inputs.before-sha }}
+        SHA: ${{ inputs.sha }}
+      run: |
+        set -euo pipefail
+        fall_back=false
+        files=""
+        if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          fall_back=true
+        elif [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
+          files="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
+        elif [ -n "$BEFORE_SHA" ] \
+          && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+          && git fetch --no-tags --depth=1 origin "$BEFORE_SHA" 2>/dev/null \
+          && files="$(git diff --no-renames --name-only "$BEFORE_SHA" "$SHA" 2>/dev/null)"; then
+          :
+        else
+          fall_back=true
+        fi
+        {
+          echo "fall-back-all=$fall_back"
+          echo "files<<EOF"
+          printf '%s\n' "$files"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"

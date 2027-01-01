@@ -1,0 +1,34 @@
+name: Runvil - RustSec Audit
+description: Fetch RustSec/advisory-db with a shallow git clone/fetch (cached for 60 minutes) and run `cargo audit --no-fetch`.
+
+inputs:
+  max-age-minutes:
+    description: Skip refetching the advisory DB if FETCH_HEAD is newer than this many minutes.
+    required: false
+    default: '60'
+  working-directory:
+    description: Directory containing Cargo.lock.
+    required: false
+    default: '.'
+
+runs:
+  using: composite
+  steps:
+    - name: Update advisory-db and run cargo audit
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MAX_AGE_MINUTES: ${{ inputs.max-age-minutes }}
+      run: |
+        set -euo pipefail
+        db="${CARGO_HOME:-$HOME/.cargo}/advisory-db"
+        if [ -d "$db/.git" ]; then
+          if [ -z "$(find "$db/.git/FETCH_HEAD" -mmin "-${MAX_AGE_MINUTES}" 2>/dev/null || true)" ]; then
+            git -C "$db" fetch --no-tags --depth=1 origin HEAD
+            git -C "$db" reset --hard FETCH_HEAD
+          fi
+        else
+          rm -rf "$db"
+          git clone --depth=1 https://github.com/RustSec/advisory-db.git "$db"
+        fi
+        cargo audit --no-fetch

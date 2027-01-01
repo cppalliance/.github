@@ -1,0 +1,73 @@
+name: Runvil Supply Chain
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: JSON array of runner labels (for example '["self-hosted","Linux","X64","runvil"]').
+        type: string
+        required: false
+        default: '["self-hosted","Linux","X64","runvil"]'
+      check-single-rustls:
+        description: Verify that `ring` is absent from the workspace normal dependency graph (aws-lc-rs only).
+        type: boolean
+        required: false
+        default: false
+      working-directory:
+        description: Directory containing the Cargo workspace.
+        type: string
+        required: false
+        default: '.'
+      advisory-max-age-minutes:
+        description: Skip refetching RustSec/advisory-db if updated within this many minutes.
+        type: string
+        required: false
+        default: '60'
+
+jobs:
+  supply-chain:
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@master
+        with:
+          binary: cargo-deny
+          tool: cargo-deny
+
+      - uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@master
+        with:
+          binary: cargo-audit
+          tool: cargo-audit
+
+      - name: cargo deny
+        run: cargo deny check
+
+      - name: cargo audit
+        uses: cppalliance/.github/.github/actions/runvil-rust-audit@master
+        with:
+          max-age-minutes: ${{ inputs.advisory-max-age-minutes }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: One rustls crypto backend
+        if: inputs.check-single-rustls
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! out="$(cargo tree --locked --workspace -e normal -i ring --depth 0 2>&1)"; then
+            if printf '%s\n' "$out" | grep -q 'did not match any packages'; then
+              echo "ring is not in the lockfile"
+              exit 0
+            fi
+            echo "cargo tree failed:"
+            printf '%s\n' "$out"
+            exit 1
+          fi
+          if printf '%s\n' "$out" | grep -v '^warning: nothing to print' | grep -q '^ring v'; then
+            echo "ring is in the workspace's normal dependency graph; aws-lc-rs is the only permitted rustls backend"
+            printf '%s\n' "$out"
+            exit 1
+          fi
