@@ -122,7 +122,7 @@ jobs:
       - name: Install Tauri system packages
         if: inputs.install-tauri-apt
         timeout-minutes: 20
-        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@7b7599fd13a86ca0281e5107ea72368a72abbbe5
+        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@7cfbcd61ac16f80e335140f27faa5525e2574530
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         if: inputs.install-ui-deps
@@ -187,7 +187,7 @@ jobs:
           persist-credentials: false
 
       - name: Install cargo-nextest
-        uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@7b7599fd13a86ca0281e5107ea72368a72abbbe5
+        uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@7cfbcd61ac16f80e335140f27faa5525e2574530
         with:
           binary: cargo-nextest
           tool: cargo-nextest
@@ -201,7 +201,7 @@ jobs:
       - name: Install Tauri system packages
         if: inputs.install-tauri-apt
         timeout-minutes: 20
-        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@7b7599fd13a86ca0281e5107ea72368a72abbbe5
+        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@7cfbcd61ac16f80e335140f27faa5525e2574530
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         if: inputs.install-ui-deps
@@ -240,7 +240,7 @@ jobs:
           persist-credentials: false
 
       - name: Install cargo-nextest
-        uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@7b7599fd13a86ca0281e5107ea72368a72abbbe5
+        uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@7cfbcd61ac16f80e335140f27faa5525e2574530
         with:
           binary: cargo-nextest
           tool: cargo-nextest
@@ -302,7 +302,7 @@ jobs:
       - name: Install Tauri system packages
         if: inputs.install-tauri-apt
         timeout-minutes: 20
-        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@7b7599fd13a86ca0281e5107ea72368a72abbbe5
+        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@7cfbcd61ac16f80e335140f27faa5525e2574530
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         if: inputs.install-ui-deps
