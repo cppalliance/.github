@@ -31,14 +31,14 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@master
+      - uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@7b7599fd13a86ca0281e5107ea72368a72abbbe5
         with:
           binary: cargo-deny
           tool: cargo-deny
 
-      - uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@master
+      - uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@7b7599fd13a86ca0281e5107ea72368a72abbbe5
         with:
           binary: cargo-audit
           tool: cargo-audit
@@ -47,7 +47,7 @@ jobs:
         run: cargo deny check
 
       - name: cargo audit
-        uses: cppalliance/.github/.github/actions/runvil-rust-audit@master
+        uses: cppalliance/.github/.github/actions/runvil-rust-audit@7b7599fd13a86ca0281e5107ea72368a72abbbe5
         with:
           max-age-minutes: ${{ inputs.advisory-max-age-minutes }}
           working-directory: ${{ inputs.working-directory }}
