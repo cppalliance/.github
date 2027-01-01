@@ -1,0 +1,182 @@
+name: Runvil - Install Tauri APT Packages
+description: Install Linux Tauri system packages with a fast installed check and SHA-256-verified archive cache.
+
+inputs:
+  packages:
+    description: Space-separated list of base apt packages to install.
+    required: false
+    default: libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev
+  extra-packages:
+    description: Optional space-separated extra apt packages appended to packages.
+    required: false
+    default: ''
+  cache-prefix:
+    description: Cache key prefix for restored apt .deb archives.
+    required: false
+    default: tauri-apt-archives
+  use-cache:
+    description: Set to 'true' to cache downloaded .deb archives verified by SHA-256 or SHA-512.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Check whether packages are already installed
+      id: check
+      shell: bash
+      env:
+        BASE_PACKAGES: ${{ inputs.packages }}
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+      run: |
+        set -euo pipefail
+        read -r -a pkgs <<< "$BASE_PACKAGES $EXTRA_PACKAGES"
+        missing=0
+        for pkg in "${pkgs[@]}"; do
+          [ -n "$pkg" ] || continue
+          if [ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)" != "install ok installed" ]; then
+            echo "missing: $pkg"
+            missing=1
+          fi
+        done
+        if [ "$missing" -eq 0 ]; then
+          echo "All requested apt packages are already installed."
+          echo "installed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "installed=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: List missing apt archive hashes
+      id: apt-list
+      if: steps.check.outputs.installed != 'true' && inputs.use-cache == 'true'
+      shell: bash
+      env:
+        BASE_PACKAGES: ${{ inputs.packages }}
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+      run: |
+        set -euo pipefail
+        read -r -a packages <<< "$BASE_PACKAGES $EXTRA_PACKAGES"
+        list="$RUNNER_TEMP/tauri-apt-archives.txt"
+        sudo apt-get update
+        name_form='^[A-Za-z0-9][A-Za-z0-9+._~%-]*\.deb$'
+        hash_form='^(SHA256:[0-9a-f]{64}|SHA512:[0-9a-f]{128})$'
+        : > "$list.unsorted"
+        unread=0
+        if uris="$(sudo apt-get install --print-uris -qq -y --no-install-recommends \
+          -o Acquire::ForceHash=sha256 "${packages[@]}")"; then
+          while read -r address name size hash _; do
+            if [[ "$name" =~ $name_form && "$size" =~ ^[0-9]+$ ]]; then
+              [[ "$hash" =~ $hash_form ]] || hash=-
+              printf '%s %s %s\n' "$name" "$size" "$hash" >> "$list.unsorted"
+            elif [ -n "$address" ]; then
+              unread=$((unread + 1))
+            fi
+          done <<< "$uris"
+        else
+          echo "::warning::apt-get could not list archives, proceeding without archive cache."
+        fi
+        LC_ALL=C sort -u "$list.unsorted" > "$list" || : > "$list"
+        if [ "$unread" -ne 0 ]; then
+          echo "::warning::$unread lines of apt-get --print-uris were skipped from caching."
+        fi
+        digest="$(sha256sum < "$list")" || digest=unlisted
+        {
+          echo "list=$list"
+          echo "dir=$RUNNER_TEMP/tauri-apt-archives"
+          echo "hash=${digest%% *}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore apt archives cache
+      id: apt-cache
+      if: steps.check.outputs.installed != 'true' && inputs.use-cache == 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.apt-list.outputs.dir }}
+        key: ${{ inputs.cache-prefix }}-${{ steps.apt-list.outputs.hash }}
+        restore-keys: ${{ inputs.cache-prefix }}-
+
+    - name: Install Tauri system packages (cached)
+      id: apt-install-cached
+      if: steps.check.outputs.installed != 'true' && inputs.use-cache == 'true'
+      shell: bash
+      env:
+        BASE_PACKAGES: ${{ inputs.packages }}
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+        APT_LIST: ${{ steps.apt-list.outputs.list }}
+        APT_CACHE: ${{ steps.apt-list.outputs.dir }}
+      run: |
+        set -euo pipefail
+        read -r -a packages <<< "$BASE_PACKAGES $EXTRA_PACKAGES"
+        list="${APT_LIST:-}"
+        cache="${APT_CACHE:-}"
+        case "$cache" in "$RUNNER_TEMP"/?*) ;; *) cache= ;; esac
+        archives=/var/cache/apt/archives/
+        eval "$(apt-config shell archives Dir::Cache::Archives/d || true)"
+        archives="${archives%/}"
+        [ -d "$archives" ] || archives=/var/cache/apt/archives
+
+        has_hash() {
+          local actual
+          case "$1" in
+            SHA256:*) actual="$(sha256sum < "$2")" || return 1 ;;
+            SHA512:*) actual="$(sha512sum < "$2")" || return 1 ;;
+            *) return 1 ;;
+          esac
+          [ "${1%%:*}:${actual%% *}" = "$1" ]
+        }
+
+        staged=0
+        if [ -n "$cache" ] && [ -d "$cache" ] && [ -f "$list" ]; then
+          while read -r name _ expected <&3; do
+            case "$expected" in SHA256:* | SHA512:*) ;; *) continue ;; esac
+            [ -f "$cache/$name" ] || continue
+            if has_hash "$expected" "$cache/$name" && sudo cp -- "$cache/$name" "$archives/$name"; then
+              staged=$((staged + 1))
+            fi
+          done 3< "$list"
+        fi
+        echo "Staged $staged archive(s) from cache."
+
+        sudo apt-get install --download-only -y --no-install-recommends "${packages[@]}"
+
+        kept=0
+        wanted=0
+        if [ -n "$cache" ] && [ -f "$list" ] && rm -rf -- "$cache" && mkdir -p -- "$cache"; then
+          while read -r name _ expected <&3; do
+            case "$expected" in SHA256:* | SHA512:*) ;; *) continue ;; esac
+            wanted=$((wanted + 1))
+            if [ -f "$archives/$name" ] && sudo cat -- "$archives/$name" > "$cache/$name" && has_hash "$expected" "$cache/$name"; then
+              kept=$((kept + 1))
+            else
+              rm -f -- "$cache/$name" || true
+            fi
+          done 3< "$list"
+        fi
+        complete=false
+        if [ "$wanted" -gt 0 ] && [ "$kept" -eq "$wanted" ]; then
+          complete=true
+        fi
+        echo "cache-complete=$complete" >> "$GITHUB_OUTPUT"
+
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+    - name: Save apt archives cache
+      if: steps.check.outputs.installed != 'true' && inputs.use-cache == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && steps.apt-install-cached.outputs.cache-complete == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.apt-list.outputs.dir }}
+        key: ${{ inputs.cache-prefix }}-${{ steps.apt-list.outputs.hash }}
+
+    - name: Install Tauri system packages
+      if: steps.check.outputs.installed != 'true' && inputs.use-cache != 'true'
+      shell: bash
+      env:
+        BASE_PACKAGES: ${{ inputs.packages }}
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+      run: |
+        set -euo pipefail
+        read -r -a packages <<< "$BASE_PACKAGES $EXTRA_PACKAGES"
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"

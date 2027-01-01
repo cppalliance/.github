@@ -1,0 +1,319 @@
+name: Runvil Rust Checks
+
+on:
+  workflow_call:
+    inputs:
+      linux-runs-on:
+        description: JSON array of Linux runner labels.
+        type: string
+        required: false
+        default: '["self-hosted","Linux","X64","runvil"]'
+      windows-runs-on:
+        description: JSON array of Windows runner labels.
+        type: string
+        required: false
+        default: '["self-hosted","Windows","X64","runvil"]'
+      enable-fmt:
+        type: boolean
+        required: false
+        default: true
+      enable-clippy-linux:
+        type: boolean
+        required: false
+        default: true
+      enable-clippy-windows:
+        type: boolean
+        required: false
+        default: false
+      enable-test-linux:
+        type: boolean
+        required: false
+        default: true
+      enable-test-windows:
+        type: boolean
+        required: false
+        default: false
+      enable-docs:
+        type: boolean
+        required: false
+        default: true
+      install-tauri-apt:
+        type: boolean
+        required: false
+        default: false
+      install-ui-deps:
+        type: boolean
+        required: false
+        default: false
+      node-version:
+        type: string
+        required: false
+        default: '24'
+      ui-directory:
+        type: string
+        required: false
+        default: ui
+      npm-ignore-scripts:
+        type: boolean
+        required: false
+        default: false
+      clippy-args:
+        type: string
+        required: false
+        default: --locked --workspace --all-targets --all-features -- -D warnings
+      test-args:
+        type: string
+        required: false
+        default: --locked --workspace --all-features
+      doc-args:
+        type: string
+        required: false
+        default: --locked --workspace --no-deps --all-features
+      windows-build-bins:
+        type: boolean
+        required: false
+        default: false
+      check-clean-tree:
+        type: boolean
+        required: false
+        default: true
+      working-directory:
+        type: string
+        required: false
+        default: '.'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    if: inputs.enable-fmt
+    runs-on: ${{ fromJSON(inputs.linux-runs-on) }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Format
+        run: cargo fmt --all --check
+
+  clippy-linux:
+    if: inputs.enable-clippy-linux
+    runs-on: ${{ fromJSON(inputs.linux-runs-on) }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Cache cargo
+        if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          cache-on-failure: false
+
+      - name: Install Tauri system packages
+        if: inputs.install-tauri-apt
+        timeout-minutes: 20
+        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@master
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: inputs.install-ui-deps
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.ui-directory }}/package-lock.json
+
+      - name: Install UI dependencies
+        if: inputs.install-ui-deps
+        run: npm ci --prefix "${{ inputs.ui-directory }}" ${{ inputs.npm-ignore-scripts && '--ignore-scripts' || '' }}
+
+      - name: Clippy (Linux)
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo clippy ${{ inputs.clippy-args }}
+
+  clippy-windows:
+    if: inputs.enable-clippy-windows
+    runs-on: ${{ fromJSON(inputs.windows-runs-on) }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Cache cargo
+        if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          cache-on-failure: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: inputs.install-ui-deps
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.ui-directory }}/package-lock.json
+
+      - name: Install UI dependencies
+        if: inputs.install-ui-deps
+        run: npm ci --prefix "${{ inputs.ui-directory }}" ${{ inputs.npm-ignore-scripts && '--ignore-scripts' || '' }}
+
+      - name: Clippy (Windows)
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo clippy ${{ inputs.clippy-args }}
+
+  test-linux:
+    if: inputs.enable-test-linux
+    runs-on: ${{ fromJSON(inputs.linux-runs-on) }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-nextest
+        uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@master
+        with:
+          binary: cargo-nextest
+          tool: cargo-nextest
+
+      - name: Cache cargo
+        if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          cache-on-failure: false
+
+      - name: Install Tauri system packages
+        if: inputs.install-tauri-apt
+        timeout-minutes: 20
+        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@master
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: inputs.install-ui-deps
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.ui-directory }}/package-lock.json
+
+      - name: Install UI dependencies
+        if: inputs.install-ui-deps
+        run: npm ci --prefix "${{ inputs.ui-directory }}" ${{ inputs.npm-ignore-scripts && '--ignore-scripts' || '' }}
+
+      - name: Test (Linux)
+        run: cargo nextest run ${{ inputs.test-args }}
+
+      - name: Clean tree
+        if: inputs.check-clean-tree
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "the build dirtied the repository:"
+            git status --porcelain
+            exit 1
+          fi
+
+  test-windows:
+    if: inputs.enable-test-windows
+    runs-on: ${{ fromJSON(inputs.windows-runs-on) }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-nextest
+        uses: cppalliance/.github/.github/actions/runvil-ensure-cargo-tool@master
+        with:
+          binary: cargo-nextest
+          tool: cargo-nextest
+
+      - name: Cache cargo
+        if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          cache-on-failure: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: inputs.install-ui-deps
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.ui-directory }}/package-lock.json
+
+      - name: Install UI dependencies
+        if: inputs.install-ui-deps
+        run: npm ci --prefix "${{ inputs.ui-directory }}" ${{ inputs.npm-ignore-scripts && '--ignore-scripts' || '' }}
+
+      - name: Test (Windows)
+        run: cargo nextest run ${{ inputs.test-args }}
+
+      - name: Build bins and examples
+        if: inputs.windows-build-bins
+        run: cargo build --locked --quiet --bins --examples
+
+      - name: Clean tree
+        if: inputs.check-clean-tree
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "the build dirtied the repository:"
+            git status --porcelain
+            exit 1
+          fi
+
+  docs:
+    if: inputs.enable-docs
+    runs-on: ${{ fromJSON(inputs.linux-runs-on) }}
+    timeout-minutes: 30
+    env:
+      RUSTDOCFLAGS: -D warnings
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Cache cargo
+        if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          cache-on-failure: false
+
+      - name: Install Tauri system packages
+        if: inputs.install-tauri-apt
+        timeout-minutes: 20
+        uses: cppalliance/.github/.github/actions/runvil-install-tauri-apt@master
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: inputs.install-ui-deps
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.ui-directory }}/package-lock.json
+
+      - name: Install UI dependencies
+        if: inputs.install-ui-deps
+        run: npm ci --prefix "${{ inputs.ui-directory }}" ${{ inputs.npm-ignore-scripts && '--ignore-scripts' || '' }}
+
+      - name: Docs
+        run: cargo doc ${{ inputs.doc-args }}
